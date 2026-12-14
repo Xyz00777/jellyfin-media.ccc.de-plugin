@@ -44,7 +44,13 @@ namespace Jellyfin.Plugin.MediaCccDe.Services
                 return false;
             }
 
-            return IsLoopbackPeer(request) || IsLoopbackHost(request.Host.Value);
+            return IsLoopbackPeer(request) || (IsLoopbackHost(request.Host.Value) && IsPrivatePeer(request));
+        }
+
+        private static bool IsPrivatePeer(HttpRequest request)
+        {
+            var remote = request.HttpContext?.Connection?.RemoteIpAddress;
+            return remote is not null && RemoteUrlValidator.IsPrivateAddress(remote);
         }
 
         private static bool IsLoopbackPeer(HttpRequest request)

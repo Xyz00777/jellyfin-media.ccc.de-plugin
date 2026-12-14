@@ -17,20 +17,20 @@ namespace Jellyfin.Plugin.MediaCccDe.Controllers
     [AllowAnonymous]
     public sealed class BrowseController : ControllerBase
     {
-        private readonly IMediaCccApiClient _apiClient;
+        private readonly IConferenceScheduleCache _scheduleCache;
         private readonly IUserDataManager _userDataManager;
         private readonly IWatchlistDownloadService _downloadService;
         private readonly JellyfinIdentityVerifier _identityVerifier;
         private readonly UserPageSession _userPageSession;
 
         public BrowseController(
-            IMediaCccApiClient apiClient,
+            IConferenceScheduleCache scheduleCache,
             IUserDataManager userDataManager,
             IWatchlistDownloadService downloadService,
             JellyfinIdentityVerifier identityVerifier,
             IServiceProvider serviceProvider)
         {
-            _apiClient = apiClient ?? throw new ArgumentNullException(nameof(apiClient));
+            _scheduleCache = scheduleCache ?? throw new ArgumentNullException(nameof(scheduleCache));
             _userDataManager = userDataManager ?? throw new ArgumentNullException(nameof(userDataManager));
             _downloadService = downloadService ?? throw new ArgumentNullException(nameof(downloadService));
             _identityVerifier = identityVerifier ?? throw new ArgumentNullException(nameof(identityVerifier));
@@ -58,7 +58,7 @@ namespace Jellyfin.Plugin.MediaCccDe.Controllers
             IReadOnlyList<ConferenceDto> conferences;
             try
             {
-                conferences = await _apiClient.GetConferencesAsync(cancellationToken).ConfigureAwait(false);
+                conferences = await _scheduleCache.GetConferencesAsync(cancellationToken).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
@@ -71,13 +71,14 @@ namespace Jellyfin.Plugin.MediaCccDe.Controllers
 
             var selectedConference = conferences.FirstOrDefault(item =>
                 string.Equals(item.Acronym, conference, StringComparison.OrdinalIgnoreCase));
-            EventDto[]? events = null;
+            IReadOnlyList<EventDto>? events = null;
             var eventError = false;
             if (selectedConference is not null)
             {
                 try
                 {
-                    events = await _apiClient.GetEventsAsync(selectedConference.Acronym, cancellationToken).ConfigureAwait(false);
+                    var schedule = await _scheduleCache.GetAsync(selectedConference.Acronym, cancellationToken).ConfigureAwait(false);
+                    events = schedule?.Events;
                 }
                 catch (OperationCanceledException)
                 {

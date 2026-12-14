@@ -2,10 +2,13 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Plugin.MediaCccDe.Api;
 using Jellyfin.Plugin.MediaCccDe.Models;
+using Jellyfin.Plugin.MediaCccDe.Providers;
+using Microsoft.Extensions.Logging;
 
 namespace Jellyfin.Plugin.MediaCccDe.Services
 {
@@ -18,19 +21,22 @@ namespace Jellyfin.Plugin.MediaCccDe.Services
         private readonly IHttpClientFactory _httpClientFactory;
         private readonly string _archivePath;
         private readonly Func<PluginConfiguration>? _configurationProvider;
+        private readonly ILogger<StrmGenerator>? _logger;
 
         public StrmGenerator(
             IMediaCccApiClient apiClient,
             IRecordingSelector recordingSelector,
             IHttpClientFactory httpClientFactory,
             string archivePath,
-            Func<PluginConfiguration>? configurationProvider = null)
+            Func<PluginConfiguration>? configurationProvider = null,
+            ILogger<StrmGenerator>? logger = null)
         {
             _apiClient = apiClient ?? throw new ArgumentNullException(nameof(apiClient));
             _recordingSelector = recordingSelector ?? throw new ArgumentNullException(nameof(recordingSelector));
             _httpClientFactory = httpClientFactory ?? throw new ArgumentNullException(nameof(httpClientFactory));
             _archivePath = archivePath ?? throw new ArgumentNullException(nameof(archivePath));
             _configurationProvider = configurationProvider;
+            _logger = logger;
         }
 
         public async Task<StrmResult?> GenerateStrmAsync(Conference conference, Event evt, CancellationToken cancellationToken)
@@ -74,7 +80,18 @@ namespace Jellyfin.Plugin.MediaCccDe.Services
 
             if (configuration is { DownloadSubtitles: true })
             {
-                await DownloadSubtitleSidecarAsync(evt, filePath, configuration, cancellationToken).ConfigureAwait(false);
+                try
+                {
+                    await DownloadSubtitleSidecarAsync(evt, filePath, configuration, cancellationToken).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    _logger?.LogWarning(ex, "Failed to download subtitle sidecar for event {Guid}", evt.Guid);
+                }
             }
 
             if (!File.Exists(filePath) || !string.Equals(await File.ReadAllTextAsync(filePath, cancellationToken).ConfigureAwait(false), recording.Url, StringComparison.Ordinal))
@@ -135,15 +152,66 @@ namespace Jellyfin.Plugin.MediaCccDe.Services
                 return;
             }
 
-            await RemoteUrlValidator.ValidatePublicHttpsUrlAsync(subtitle.Url, cancellationToken).ConfigureAwait(false);
-
-            var httpClient = _httpClientFactory.CreateClient();
-            using var response = await httpClient.GetAsync(subtitle.Url, cancellationToken).ConfigureAwait(false);
+            var httpClient = _httpClientFactory.CreateClient(MediaCccSubtitleProvider.SubtitleClientName);
+            using var response = await SafeHttpFetcher
+                .SendAsync(httpClient, HttpMethod.Get, subtitle.Url, cancellationToken)
+                .ConfigureAwait(false);
             response.EnsureSuccessStatusCode();
 
-            await using var source = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-            await using var target = File.Create(sidecarPath);
-            await source.CopyToAsync(target, cancellationToken).ConfigureAwait(false);
+            var declaredLength = response.Content.Headers.ContentLength;
+            if (declaredLength > DownloadLimits.MaxSubtitleBytes)
+            {
+                throw new InvalidOperationException(
+                    $"Subtitle is {declaredLength} bytes, which exceeds the {DownloadLimits.MaxSubtitleBytes} byte limit.");
+            }
+
+            var tempPath = sidecarPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                await using var source = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+                await using (var target = new FileStream(
+                    tempPath,
+                    FileMode.Create,
+                    FileAccess.Write,
+                    FileShare.None,
+                    81920,
+                    FileOptions.Asynchronous))
+                {
+                    var buffer = new byte[81920];
+                    long totalBytes = 0;
+                    int bytesRead;
+                    while ((bytesRead = await source.ReadAsync(buffer, cancellationToken).ConfigureAwait(false)) > 0)
+                    {
+                        totalBytes += bytesRead;
+                        if (totalBytes > DownloadLimits.MaxSubtitleBytes)
+                        {
+                            throw new InvalidOperationException(
+                                $"Subtitle exceeds the {DownloadLimits.MaxSubtitleBytes} byte limit.");
+                        }
+
+                        await target.WriteAsync(buffer.AsMemory(0, bytesRead), cancellationToken).ConfigureAwait(false);
+                    }
+
+                    await target.FlushAsync(cancellationToken).ConfigureAwait(false);
+                }
+
+                File.Move(tempPath, sidecarPath, overwrite: true);
+            }
+            catch
+            {
+                try
+                {
+                    if (File.Exists(tempPath))
+                    {
+                        File.Delete(tempPath);
+                    }
+                }
+                catch (IOException)
+                {
+                }
+
+                throw;
+            }
         }
 
         internal static Recording? SelectSubtitle(IReadOnlyCollection<Recording> recordings, IReadOnlyList<string> preferredLanguages)
@@ -168,53 +236,6 @@ namespace Jellyfin.Plugin.MediaCccDe.Services
             }
 
             return candidates[0];
-        }
-
-        public async Task<List<StrmResult>> GenerateSeriesStrmTreeAsync(CancellationToken cancellationToken)
-        {
-            var results = new List<StrmResult>();
-
-            var conferences = await _apiClient.GetConferencesAsync(cancellationToken).ConfigureAwait(false);
-            if (conferences == null || !conferences.Any())
-            {
-                return results;
-            }
-
-            foreach (var conferenceDto in conferences)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-
-                var conference = MapToConference(conferenceDto);
-                var events = await GetEventsAsync(conferenceDto, cancellationToken).ConfigureAwait(false);
-
-                if (events == null || !events.Any())
-                {
-                    continue;
-                }
-
-                var conferenceFirstDayStr = StrmHelper.ResolveConferenceFirstDay(events.Select(e => e.Date));
-
-                foreach (var eventDto in events)
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-
-                    var evt = MapToEvent(eventDto);
-                    var filePath = BuildStrmFilePath(conference, evt, conferenceFirstDayStr);
-
-                    if (File.Exists(filePath))
-                    {
-                        continue;
-                    }
-
-                    var result = await GenerateStrmAsync(conference, evt, conferenceFirstDayStr, cancellationToken).ConfigureAwait(false);
-                    if (result != null)
-                    {
-                        results.Add(result);
-                    }
-                }
-            }
-
-            return results;
         }
 
         private string BuildStrmFilePath(Conference conference, Event evt, string? conferenceFirstDay = null)
@@ -286,29 +307,47 @@ namespace Jellyfin.Plugin.MediaCccDe.Services
             };
         }
 
-        public async Task CreateStrmFilesForConference(ConferenceDto conferenceDto, CancellationToken cancellationToken)
+        public async Task<int> CreateStrmFilesForConference(ConferenceDto conferenceDto, CancellationToken cancellationToken)
         {
             var conference = MapToConference(conferenceDto);
             var events = await GetEventsAsync(conferenceDto, cancellationToken).ConfigureAwait(false);
 
             if (events == null || !events.Any())
             {
-                return;
+                return 0;
             }
 
             var conferenceFirstDayStr = StrmHelper.ResolveConferenceFirstDay(events.Select(e => e.Date));
+            var filesCreated = 0;
 
             foreach (var eventDto in events)
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
-                var evt = MapToEvent(eventDto);
-                var filePath = BuildStrmFilePath(conference, evt, conferenceFirstDayStr);
+                try
+                {
+                    var evt = MapToEvent(eventDto);
+                    var filePath = BuildStrmFilePath(conference, evt, conferenceFirstDayStr);
+                    var existed = File.Exists(filePath);
 
-                await GenerateStrmAsync(conference, evt, conferenceFirstDayStr, cancellationToken).ConfigureAwait(false);
+                    var result = await GenerateStrmAsync(conference, evt, conferenceFirstDayStr, cancellationToken).ConfigureAwait(false);
+                    if (result != null && !existed)
+                    {
+                        filesCreated++;
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    _logger?.LogError(ex, "Failed to generate strm file for event {Guid}", eventDto.Guid);
+                }
             }
 
             RemoveMisplacedStrmFiles(conference, events, conferenceFirstDayStr);
+            return filesCreated;
         }
 
         /// <summary>

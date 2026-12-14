@@ -272,7 +272,7 @@ namespace Jellyfin.Plugin.MediaCccDe.Services
                 lock (_lock)
                 {
                     filePath = GetFilePath();
-                    snapshot = _queue.Values.ToList();
+                    snapshot = _queue.Values.Select(item => item.Copy()).ToList();
                 }
 
                 if (afterSnapshot != null)

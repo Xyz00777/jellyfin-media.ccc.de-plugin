@@ -75,12 +75,27 @@ namespace Jellyfin.Plugin.MediaCccDe.Services
             {
                 var current = pending.Pop();
 
-                string[] files;
-                string[] directories;
                 try
                 {
-                    files = Directory.GetFiles(current);
-                    directories = Directory.GetDirectories(current);
+                    foreach (var file in Directory.EnumerateFiles(current))
+                    {
+                        try
+                        {
+                            total += new FileInfo(file).Length;
+                        }
+                        catch (IOException)
+                        {
+                            // A file removed mid-walk simply does not count towards the quota.
+                        }
+                        catch (UnauthorizedAccessException)
+                        {
+                        }
+                    }
+
+                    foreach (var directory in Directory.EnumerateDirectories(current))
+                    {
+                        pending.Push(directory);
+                    }
                 }
                 catch (IOException)
                 {
@@ -89,26 +104,6 @@ namespace Jellyfin.Plugin.MediaCccDe.Services
                 catch (UnauthorizedAccessException)
                 {
                     continue;
-                }
-
-                foreach (var file in files)
-                {
-                    try
-                    {
-                        total += new FileInfo(file).Length;
-                    }
-                    catch (IOException)
-                    {
-                        // A file removed mid-walk simply does not count towards the quota.
-                    }
-                    catch (UnauthorizedAccessException)
-                    {
-                    }
-                }
-
-                foreach (var directory in directories)
-                {
-                    pending.Push(directory);
                 }
             }
 

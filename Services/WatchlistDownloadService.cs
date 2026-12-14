@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -12,6 +13,9 @@ namespace Jellyfin.Plugin.MediaCccDe.Services
 {
     public sealed class WatchlistDownloadService : IWatchlistDownloadService
     {
+        private static readonly TimeSpan UsedBytesCacheDuration = TimeSpan.FromSeconds(30);
+        private readonly ConcurrentDictionary<string, (long Bytes, DateTime Expiry)> _usedBytesCache =
+            new(StringComparer.OrdinalIgnoreCase);
         private readonly IMediaCccApiClient _apiClient;
         private readonly IDownloadQueue _downloadQueue;
         private readonly IUserDataManager _userDataManager;
@@ -77,7 +81,7 @@ namespace Jellyfin.Plugin.MediaCccDe.Services
             }
 
             var library = await _userLibraryService
-                .GetOrCreateUserLibraryAsync(userId, user.Username)
+                .GetOrCreateUserLibraryAsync(userId, user.Username, cancellationToken)
                 .ConfigureAwait(false);
             var destinationPath = BuildDestinationPath(library.Path, eventDto, recording);
             EnsureStorageAvailable(library.Path, recording);
@@ -87,7 +91,7 @@ namespace Jellyfin.Plugin.MediaCccDe.Services
                 UserId = userId,
                 EventGuid = eventDto.Guid,
                 EventTitle = eventDto.Title,
-                ConferenceAcronym = eventDto.ConferenceId.ToString(),
+                ConferenceId = eventDto.ConferenceId > 0 ? eventDto.ConferenceId : null,
                 RecordingUrl = recording.Url,
                 DestinationPath = destinationPath,
                 Priority = 0
@@ -119,7 +123,7 @@ namespace Jellyfin.Plugin.MediaCccDe.Services
                     $"This recording is {plannedBytes} bytes, which exceeds the {DownloadLimits.MaxRecordingBytes} byte limit per download.");
             }
 
-            var usedBytes = _storageGuard.GetUsedBytesInDirectory(libraryPath);
+            var usedBytes = GetUsedBytes(libraryPath);
             if (usedBytes >= DownloadLimits.MaxUserLibraryBytes
                 || (plannedBytes > 0 && usedBytes + plannedBytes > DownloadLimits.MaxUserLibraryBytes))
             {
@@ -134,6 +138,21 @@ namespace Jellyfin.Plugin.MediaCccDe.Services
                 throw new DownloadQuotaExceededException(
                     $"Only {availableBytes} bytes are free, so this download would leave less than the {DownloadLimits.ReservedFreeSpaceBytes} bytes the server keeps in reserve.");
             }
+        }
+
+        private long GetUsedBytes(string libraryPath)
+        {
+            var key = Path.GetFullPath(libraryPath);
+            var now = DateTime.UtcNow;
+
+            if (_usedBytesCache.TryGetValue(key, out var cached) && now < cached.Expiry)
+            {
+                return cached.Bytes;
+            }
+
+            var usedBytes = _storageGuard.GetUsedBytesInDirectory(key);
+            _usedBytesCache[key] = (usedBytes, now + UsedBytesCacheDuration);
+            return usedBytes;
         }
 
         private static string BuildDestinationPath(string libraryPath, EventDto eventDto, Recording recording)

@@ -386,7 +386,7 @@ namespace Jellyfin.Plugin.MediaCccDe.Tests.Unit
                     "SendAsync",
                     ItExpr.IsAny<HttpRequestMessage>(),
                     ItExpr.IsAny<CancellationToken>())
-                .ReturnsAsync(new HttpResponseMessage(statusCode)
+                .ReturnsAsync(() => new HttpResponseMessage(statusCode)
                 {
                     Content = new StringContent(content)
                 });
@@ -531,6 +531,33 @@ namespace Jellyfin.Plugin.MediaCccDe.Tests.Unit
             Assert.NotNull(recordings);
             Assert.Single(recordings);
             Assert.Equal("https://cdn.example.test/opening.mp4", recordings[0].EffectiveUrl);
+        }
+
+        [Fact]
+        public async Task GetEvents_by_conference_identifier_keeps_summaries_when_hydration_times_out()
+        {
+            var handlerMock = new Mock<HttpMessageHandler>();
+            handlerMock.Protected()
+                .SetupSequence<Task<HttpResponseMessage>>(
+                    "SendAsync",
+                    ItExpr.IsAny<HttpRequestMessage>(),
+                    ItExpr.IsAny<CancellationToken>())
+                .ReturnsAsync(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(@"{
+                        ""acronym"": ""37c3"",
+                        ""events"": [{""guid"": ""event-1"", ""title"": ""Opening""}]
+                    }")
+                })
+                .ThrowsAsync(new TaskCanceledException("hydration timed out"));
+
+            var apiClient = CreateApiClient(new HttpClient(handlerMock.Object));
+
+            var result = await apiClient.GetEventsAsync("37c3");
+
+            var evt = Assert.Single(result);
+            Assert.Equal("event-1", evt.Guid);
+            Assert.Null(evt.Recordings);
         }
 
         [Fact]

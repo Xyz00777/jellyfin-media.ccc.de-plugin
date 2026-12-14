@@ -11,6 +11,7 @@ namespace Jellyfin.Plugin.MediaCccDe.Models
         public Guid UserId { get; set; }
         public string EventGuid { get; set; } = string.Empty;
         public string EventTitle { get; set; } = string.Empty;
+        public int? ConferenceId { get; set; }
         public string ConferenceAcronym { get; set; } = string.Empty;
         public string RecordingUrl { get; set; } = string.Empty;
         public string DestinationPath { get; set; } = string.Empty;
@@ -27,6 +28,7 @@ namespace Jellyfin.Plugin.MediaCccDe.Models
             UserId = UserId,
             EventGuid = EventGuid,
             EventTitle = EventTitle,
+            ConferenceId = ConferenceId,
             ConferenceAcronym = ConferenceAcronym,
             RecordingUrl = RecordingUrl,
             DestinationPath = DestinationPath,

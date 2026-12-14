@@ -88,8 +88,8 @@ namespace Jellyfin.Plugin.MediaCccDe.Services
             foreach (var lang in preferredLanguages)
             {
                 var matches = recordings.Where(r =>
-                    r.Language.Equals(lang, StringComparison.OrdinalIgnoreCase) ||
-                    (r.Language != null && r.Language.StartsWith(lang + "-", StringComparison.OrdinalIgnoreCase)));
+                    string.Equals(r.Language, lang, StringComparison.OrdinalIgnoreCase) ||
+                    (r.Language?.StartsWith(lang + "-", StringComparison.OrdinalIgnoreCase) ?? false));
 
                 if (matches.Any())
                     return matches;

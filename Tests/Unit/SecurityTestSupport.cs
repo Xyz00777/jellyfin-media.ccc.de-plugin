@@ -254,7 +254,7 @@ namespace Jellyfin.Plugin.MediaCccDe.Tests.Unit
                 });
 
             var library = new Mock<IUserLibraryService>(MockBehavior.Loose);
-            library.Setup(l => l.GetOrCreateUserLibraryAsync(It.IsAny<Guid>(), It.IsAny<string>()))
+            library.Setup(l => l.GetOrCreateUserLibraryAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new UserLibrary
                 {
                     LibraryId = Guid.NewGuid(),

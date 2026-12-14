@@ -87,7 +87,7 @@ namespace Jellyfin.Plugin.MediaCccDe.Providers
             // The conference listing carries no recordings, so the single event is fetched
             // to reach its subtitle tracks. This only happens when someone searches.
             var hydrated = await _apiClient.GetEventAsync(scheduled.Event.Guid, cancellationToken).ConfigureAwait(false);
-            var subtitles = FindSubtitles(hydrated);
+            var subtitles = FindSubtitles(hydrated).ToList();
 
             var results = subtitles
                 .Select(r => new RemoteSubtitleInfo
@@ -104,9 +104,10 @@ namespace Jellyfin.Plugin.MediaCccDe.Providers
             // Workaround, see UpstreamWorkaround. On Jellyfin 12 the dashboard cannot run
             // the plugin's own pages, so searching for subtitles is the only user-driven
             // hook left to obtain one.
-            foreach (var recording in subtitles)
+            var firstSubtitle = subtitles.FirstOrDefault();
+            if (firstSubtitle is not null)
             {
-                await SaveSidecarAsync(recording.Url, request.MediaPath, cancellationToken).ConfigureAwait(false);
+                await SaveSidecarAsync(firstSubtitle.Url, request.MediaPath, cancellationToken).ConfigureAwait(false);
             }
 
             return results;
@@ -136,7 +137,27 @@ namespace Jellyfin.Plugin.MediaCccDe.Providers
                 return false;
             }
 
-            await File.WriteAllBytesAsync(target, payload.ToArray(), cancellationToken).ConfigureAwait(false);
+            var tempPath = target + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                await File.WriteAllBytesAsync(tempPath, payload.ToArray(), cancellationToken).ConfigureAwait(false);
+                File.Move(tempPath, target, overwrite: true);
+            }
+            catch
+            {
+                try
+                {
+                    if (File.Exists(tempPath))
+                    {
+                        File.Delete(tempPath);
+                    }
+                }
+                catch (IOException)
+                {
+                }
+
+                throw;
+            }
 
             // Without this the scanner never learns about the file and the playback probe
             // drops it again, which is what issue 15882 describes.
@@ -187,19 +208,10 @@ namespace Jellyfin.Plugin.MediaCccDe.Providers
             }
 
             var url = ExtractUrl(search)!;
+            var httpClient = _httpClientFactory.CreateClient(SubtitleClientName);
 
-            // media.ccc.de answers 302 to a community mirror. The default client follows
-            // redirects itself and is the same one the metadata providers already use for
-            // artwork, so its egress is known good; hand-rolling the hops here only added
-            // ways to fail silently.
-            await RemoteUrlValidator
-                .ValidatePublicHttpsUrlAsync(url, cancellationToken)
-                .ConfigureAwait(false);
-
-            var httpClient = _httpClientFactory.CreateClient();
-
-            using var response = await httpClient
-                .GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+            using var response = await SafeHttpFetcher
+                .SendAsync(httpClient, HttpMethod.Get, url, cancellationToken)
                 .ConfigureAwait(false);
 
             if (!response.IsSuccessStatusCode)
@@ -212,9 +224,37 @@ namespace Jellyfin.Plugin.MediaCccDe.Providers
                 return null;
             }
 
+            var declaredLength = response.Content.Headers.ContentLength;
+            if (declaredLength > DownloadLimits.MaxSubtitleBytes)
+            {
+                _logger?.LogWarning(
+                    "Subtitle at {Url} is {Bytes} bytes, above the {Limit} byte limit",
+                    url,
+                    declaredLength,
+                    DownloadLimits.MaxSubtitleBytes);
+                return null;
+            }
+
             await using var source = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
             var buffer = new MemoryStream();
-            await source.CopyToAsync(buffer, cancellationToken).ConfigureAwait(false);
+            var chunk = new byte[81920];
+            long totalBytes = 0;
+            int bytesRead;
+            while ((bytesRead = await source.ReadAsync(chunk, cancellationToken).ConfigureAwait(false)) > 0)
+            {
+                totalBytes += bytesRead;
+                if (totalBytes > DownloadLimits.MaxSubtitleBytes)
+                {
+                    _logger?.LogWarning(
+                        "Subtitle at {Url} exceeded the {Limit} byte limit while downloading",
+                        url,
+                        DownloadLimits.MaxSubtitleBytes);
+                    return null;
+                }
+
+                await buffer.WriteAsync(chunk.AsMemory(0, bytesRead), cancellationToken).ConfigureAwait(false);
+            }
+
             buffer.Position = 0;
             return buffer;
         }
@@ -251,8 +291,7 @@ namespace Jellyfin.Plugin.MediaCccDe.Providers
                 return "und";
             }
 
-            var code = language.Trim();
-            return code.Length == 2 ? code.ToLowerInvariant() : code.ToLowerInvariant();
+            return language.Trim().ToLowerInvariant();
         }
 
         /// <summary>

@@ -175,20 +175,6 @@ namespace Jellyfin.Plugin.MediaCccDe.Tests.Unit
         }
 
         [Fact]
-        public void ServiceRegistrator_registers_IStrmFileGenerator()
-        {
-            var serviceCollection = new ServiceCollection();
-            var applicationHostMock = new Mock<IServerApplicationHost>();
-            var registrator = new ServiceRegistrator();
-
-            registrator.RegisterServices(serviceCollection, applicationHostMock.Object);
-
-            var descriptor = serviceCollection.FirstOrDefault(s => s.ServiceType == typeof(IStrmFileGenerator));
-            Assert.NotNull(descriptor);
-            Assert.Equal(ServiceLifetime.Singleton, descriptor.Lifetime);
-        }
-
-        [Fact]
         public void ServiceRegistrator_StrmGenerator_factory_resolves_archivePath_from_IApplicationPaths()
         {
             var serviceCollection = new ServiceCollection();

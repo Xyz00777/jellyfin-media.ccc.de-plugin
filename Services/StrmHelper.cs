@@ -28,7 +28,7 @@ namespace Jellyfin.Plugin.MediaCccDe.Services
                     continue;
                 }
 
-                if (DateTime.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var parsed))
+                if (TryParseDate(value, out var parsed))
                 {
                     eventsPerDay[parsed.Date] = eventsPerDay.TryGetValue(parsed.Date, out var count) ? count + 1 : 1;
                 }
@@ -74,10 +74,10 @@ namespace Jellyfin.Plugin.MediaCccDe.Services
 
         internal static int? ExtractDayNumber(string? date, string? conferenceFirstDay = null)
         {
-            if (string.IsNullOrEmpty(date) || !DateTime.TryParse(date, out var eventDate))
+            if (string.IsNullOrEmpty(date) || !TryParseDate(date, out var eventDate))
                 return null;
 
-            if (!string.IsNullOrEmpty(conferenceFirstDay) && DateTime.TryParse(conferenceFirstDay, out var firstDay))
+            if (!string.IsNullOrEmpty(conferenceFirstDay) && TryParseDate(conferenceFirstDay, out var firstDay))
             {
                 var dayOffset = (eventDate.Date - firstDay.Date).Days + 1;
                 return Math.Max(dayOffset, 1);
@@ -89,6 +89,15 @@ namespace Jellyfin.Plugin.MediaCccDe.Services
             }
 
             return eventDate.Day;
+        }
+
+        private static bool TryParseDate(string? value, out DateTime parsed)
+        {
+            return DateTime.TryParse(
+                value,
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.RoundtripKind,
+                out parsed);
         }
 
         internal static string SanitizeFileName(string name)

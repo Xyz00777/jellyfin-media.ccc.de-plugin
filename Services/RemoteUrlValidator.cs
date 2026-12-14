@@ -30,7 +30,7 @@ namespace Jellyfin.Plugin.MediaCccDe.Services
             return uri;
         }
 
-        private static bool IsPrivateAddress(IPAddress address)
+        internal static bool IsPrivateAddress(IPAddress address)
         {
             if (address.IsIPv4MappedToIPv6)
             {

@@ -43,7 +43,7 @@ namespace Jellyfin.Plugin.MediaCccDe.Services
             _configurationProvider = configurationProvider;
         }
 
-        public async Task<UserLibrary> GetOrCreateUserLibraryAsync(Guid userId, string username)
+        public async Task<UserLibrary> GetOrCreateUserLibraryAsync(Guid userId, string username, CancellationToken cancellationToken = default)
         {
             var user = _userManager.GetUserById(userId);
             if (user == null)
@@ -56,7 +56,7 @@ namespace Jellyfin.Plugin.MediaCccDe.Services
             var watchlistBasePath = GetWatchlistBasePath();
             var libraryPath = Path.Combine(watchlistBasePath, sanitizedUsername) + Path.DirectorySeparatorChar;
 
-            await _registrationGate.WaitAsync().ConfigureAwait(false);
+            await _registrationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
                 var existingLibrary = FindUserLibrary(userId, sanitizedUsername);
@@ -95,7 +95,7 @@ namespace Jellyfin.Plugin.MediaCccDe.Services
                         return newLibrary;
                     }
 
-                    await Task.Delay(LibraryRegistrationDelay).ConfigureAwait(false);
+                    await Task.Delay(LibraryRegistrationDelay, cancellationToken).ConfigureAwait(false);
                 }
             }
             finally

@@ -30,6 +30,11 @@ namespace Jellyfin.Plugin.MediaCccDe.Services
         public const long MaxRecordingBytes = 32L * 1024 * 1024 * 1024;
 
         /// <summary>
+        /// Maximum size of a downloaded subtitle file.
+        /// </summary>
+        public const long MaxSubtitleBytes = 16L * 1024 * 1024;
+
+        /// <summary>
         /// Maximum number of bytes one user's watchlist library may occupy.
         /// </summary>
         public const long MaxUserLibraryBytes = 100L * 1024 * 1024 * 1024;

@@ -1,4 +1,5 @@
 using System;
+using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Plugin.MediaCccDe.Models;
 
@@ -14,8 +15,9 @@ namespace Jellyfin.Plugin.MediaCccDe.Services
         /// </summary>
         /// <param name="userId">The user ID.</param>
         /// <param name="username">The username.</param>
+        /// <param name="cancellationToken">Cancellation token.</param>
         /// <returns>The user's library information.</returns>
-        Task<UserLibrary> GetOrCreateUserLibraryAsync(Guid userId, string username);
+        Task<UserLibrary> GetOrCreateUserLibraryAsync(Guid userId, string username, CancellationToken cancellationToken = default);
 
         /// <summary>
         /// Checks if a user's watchlist library exists.

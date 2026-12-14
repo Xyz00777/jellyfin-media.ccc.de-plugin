@@ -1,13 +1,17 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Net;
 using System.Net.Http;
+using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Plugin.MediaCccDe.Models;
+using Microsoft.Extensions.Logging;
 
 namespace Jellyfin.Plugin.MediaCccDe.Api
 {
@@ -26,29 +30,35 @@ namespace Jellyfin.Plugin.MediaCccDe.Api
 
     public class MediaCccApi : IMediaCccApiClient
     {
-        private readonly IHttpClientFactory _httpClientFactory;
-        private const string BaseUrl = "https://api.media.ccc.de/public/";
-        private const string HttpClientName = "MediaCccApi";
-        private const int DefaultRecentEvents = 50;
-        private const int MaxRecentEvents = 200;
+        private const int MaxAttempts = 3;
+        private static readonly TimeSpan RetryBaseDelay = TimeSpan.FromMilliseconds(200);
+        private static readonly ConcurrentDictionary<Type, PropertyInfo[]> PropertyCache = new();
         private static readonly JsonSerializerOptions JsonOptions = new()
         {
             PropertyNameCaseInsensitive = true,
             PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower
         };
 
-        public MediaCccApi(IHttpClientFactory httpClientFactory)
+        private readonly IHttpClientFactory _httpClientFactory;
+        private readonly ILogger<MediaCccApi>? _logger;
+        private const string BaseUrl = "https://api.media.ccc.de/public/";
+        private const string HttpClientName = "MediaCccApi";
+        private const int DefaultRecentEvents = 50;
+        private const int MaxRecentEvents = 200;
+
+        public MediaCccApi(IHttpClientFactory httpClientFactory, ILogger<MediaCccApi>? logger = null)
         {
             _httpClientFactory = httpClientFactory ?? throw new ArgumentNullException(nameof(httpClientFactory));
+            _logger = logger;
         }
 
         public async Task<T?> GetAsync<T>(string endpoint, CancellationToken cancellationToken = default)
         {
             var httpClient = _httpClientFactory.CreateClient(HttpClientName);
-            var response = await httpClient.GetAsync(endpoint, cancellationToken).ConfigureAwait(false);
+            using var response = await httpClient.GetAsync(endpoint, cancellationToken).ConfigureAwait(false);
             response.EnsureSuccessStatusCode();
 
-            var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+            await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
             return await JsonSerializer.DeserializeAsync<T>(stream, JsonOptions, cancellationToken).ConfigureAwait(false);
         }
 
@@ -115,8 +125,16 @@ namespace Jellyfin.Plugin.MediaCccDe.Api
                     {
                         return await GetEventAsync(summary.Guid, cancellationToken).ConfigureAwait(false) ?? summary;
                     }
-                    catch (HttpRequestException)
+                    catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
                     {
+                        // A per-request HttpClient timeout must not abort every other event
+                        // in the conference; fall back to the unhydrated summary.
+                        _logger?.LogWarning("Timed out hydrating event {Guid}; keeping its summary", summary.Guid);
+                        return summary;
+                    }
+                    catch (Exception ex) when (ex is HttpRequestException or JsonException)
+                    {
+                        _logger?.LogWarning(ex, "Failed to hydrate event {Guid}; keeping its summary", summary.Guid);
                         return summary;
                     }
                     finally
@@ -223,12 +241,53 @@ namespace Jellyfin.Plugin.MediaCccDe.Api
 
         private async Task<T?> GetAsyncInternal<T>(HttpClient httpClient, string endpoint, CancellationToken cancellationToken)
         {
-            var response = await httpClient.GetAsync(endpoint, cancellationToken).ConfigureAwait(false);
-            response.EnsureSuccessStatusCode();
+            for (var attempt = 1; ; attempt++)
+            {
+                HttpResponseMessage response;
+                try
+                {
+                    response = await httpClient.GetAsync(endpoint, cancellationToken).ConfigureAwait(false);
+                }
+                catch (HttpRequestException) when (attempt < MaxAttempts)
+                {
+                    _logger?.LogWarning(
+                        "Request to {Endpoint} failed; retrying (attempt {Attempt}/{Max})",
+                        endpoint,
+                        attempt + 1,
+                        MaxAttempts);
+                    await Task.Delay(RetryBaseDelay * attempt, cancellationToken).ConfigureAwait(false);
+                    continue;
+                }
 
-            var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-            return await JsonSerializer.DeserializeAsync<T>(stream, JsonOptions, cancellationToken).ConfigureAwait(false);
+                using (response)
+                {
+                    if (attempt < MaxAttempts && IsTransient(response.StatusCode))
+                    {
+                        _logger?.LogWarning(
+                            "Transient {StatusCode} from {Endpoint}; retrying (attempt {Attempt}/{Max})",
+                            (int)response.StatusCode,
+                            endpoint,
+                            attempt + 1,
+                            MaxAttempts);
+                    }
+                    else
+                    {
+                        response.EnsureSuccessStatusCode();
+                        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+                        return await JsonSerializer.DeserializeAsync<T>(stream, JsonOptions, cancellationToken).ConfigureAwait(false);
+                    }
+                }
+
+                await Task.Delay(RetryBaseDelay * attempt, cancellationToken).ConfigureAwait(false);
+            }
         }
+
+        private static bool IsTransient(HttpStatusCode statusCode) =>
+            statusCode is HttpStatusCode.RequestTimeout
+                or HttpStatusCode.TooManyRequests
+                or HttpStatusCode.BadGateway
+                or HttpStatusCode.ServiceUnavailable
+                or HttpStatusCode.GatewayTimeout;
 
         public string BuildUrl(string endpoint)
         {
@@ -239,7 +298,9 @@ namespace Jellyfin.Plugin.MediaCccDe.Api
         {
             var baseUrl = BuildUrl(endpoint);
 
-            var properties = parameters.GetType().GetProperties();
+            var properties = PropertyCache.GetOrAdd(
+                parameters.GetType(),
+                static type => type.GetProperties());
             var queryParams = new List<string>();
 
             foreach (var property in properties)

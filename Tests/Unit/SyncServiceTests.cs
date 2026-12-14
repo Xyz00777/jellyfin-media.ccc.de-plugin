@@ -139,7 +139,7 @@ namespace Jellyfin.Plugin.MediaCccDe.Tests.Unit
 
             _strmGeneratorMock
                 .Setup(x => x.CreateStrmFilesForConference(It.IsAny<ConferenceDto>(), It.IsAny<CancellationToken>()))
-                .Returns(Task.CompletedTask);
+                .ReturnsAsync(0);
 
             var service = CreateService();
 
@@ -185,7 +185,7 @@ namespace Jellyfin.Plugin.MediaCccDe.Tests.Unit
 
             _strmGeneratorMock
                 .Setup(x => x.CreateStrmFilesForConference(It.IsAny<ConferenceDto>(), It.IsAny<CancellationToken>()))
-                .Returns(Task.CompletedTask);
+                .ReturnsAsync(0);
 
             var service = CreateService();
 
@@ -267,7 +267,7 @@ namespace Jellyfin.Plugin.MediaCccDe.Tests.Unit
 
             _strmGeneratorMock
                 .Setup(x => x.CreateStrmFilesForConference(It.IsAny<ConferenceDto>(), It.IsAny<CancellationToken>()))
-                .Returns(Task.CompletedTask);
+                .ReturnsAsync(0);
 
             var service = CreateService();
 
@@ -433,7 +433,7 @@ namespace Jellyfin.Plugin.MediaCccDe.Tests.Unit
 
             _strmGeneratorMock
                 .Setup(x => x.CreateStrmFilesForConference(It.IsAny<ConferenceDto>(), It.IsAny<CancellationToken>()))
-                .Returns(Task.CompletedTask);
+                .ReturnsAsync(0);
 
             var service = CreateService();
 
@@ -785,7 +785,7 @@ namespace Jellyfin.Plugin.MediaCccDe.Tests.Unit
                 });
             _strmGeneratorMock
                 .Setup(s => s.CreateStrmFilesForConference(It.IsAny<ConferenceDto>(), It.IsAny<CancellationToken>()))
-                .Returns(Task.FromResult(true));
+                .ReturnsAsync(1);
 
             var service = CreateService(TimeSpan.FromHours(6), libraryManagerMock.Object);
             await service.StartAsync(CancellationToken.None);

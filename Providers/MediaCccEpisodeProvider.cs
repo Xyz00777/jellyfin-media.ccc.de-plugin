@@ -177,9 +177,8 @@ namespace Jellyfin.Plugin.MediaCccDe.Providers
 
         public async Task<HttpResponseMessage> GetImageResponse(string url, CancellationToken cancellationToken)
         {
-            var httpClient = _httpClientFactory.CreateClient();
-            await RemoteUrlValidator.ValidatePublicHttpsUrlAsync(url, cancellationToken).ConfigureAwait(false);
-            return await httpClient.GetAsync(url, cancellationToken).ConfigureAwait(false);
+            var httpClient = _httpClientFactory.CreateClient(ServiceRegistrator.ImageClientName);
+            return await SafeHttpFetcher.SendAsync(httpClient, HttpMethod.Get, url, cancellationToken).ConfigureAwait(false);
         }
 
         internal static Episode? MapEventToEpisode(EventDto eventDto, EventPosition? position)

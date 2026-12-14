@@ -207,8 +207,7 @@ namespace Jellyfin.Plugin.MediaCccDe.Services
 
                     try
                     {
-                        await _strmGenerator.CreateStrmFilesForConference(conference, cancellationToken).ConfigureAwait(false);
-                        createdCount++;
+                        createdCount += await _strmGenerator.CreateStrmFilesForConference(conference, cancellationToken).ConfigureAwait(false);
                         _logger.LogInformation("Processed strm files for conference: {Conference}", conference.Title);
 
                         processedCount++;

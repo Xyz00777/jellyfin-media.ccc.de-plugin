@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Plugin.MediaCccDe.Api;
@@ -19,6 +20,7 @@ namespace Jellyfin.Plugin.MediaCccDe.Controllers
     {
         private readonly IUserDataManager _userDataManager;
         private readonly IMediaCccApiClient _apiClient;
+        private readonly IConferenceScheduleCache _scheduleCache;
         private readonly IWatchlistDownloadService _downloadService;
         private readonly UserPageSession _userPageSession;
         private readonly JellyfinIdentityVerifier _identityVerifier;
@@ -26,12 +28,14 @@ namespace Jellyfin.Plugin.MediaCccDe.Controllers
         public WatchlistController(
             IUserDataManager userDataManager,
             IMediaCccApiClient apiClient,
+            IConferenceScheduleCache scheduleCache,
             IWatchlistDownloadService downloadService,
             IServiceProvider serviceProvider,
             JellyfinIdentityVerifier identityVerifier)
         {
             _userDataManager = userDataManager ?? throw new ArgumentNullException(nameof(userDataManager));
             _apiClient = apiClient ?? throw new ArgumentNullException(nameof(apiClient));
+            _scheduleCache = scheduleCache ?? throw new ArgumentNullException(nameof(scheduleCache));
             _downloadService = downloadService ?? throw new ArgumentNullException(nameof(downloadService));
             ArgumentNullException.ThrowIfNull(serviceProvider);
             _userPageSession = serviceProvider.GetRequiredService<UserPageSession>();
@@ -55,15 +59,36 @@ namespace Jellyfin.Plugin.MediaCccDe.Controllers
             try
             {
                 await _userDataManager.EnsureLoadedAsync(identity.Id).ConfigureAwait(false);
-                var events = new List<WatchlistPageItem>();
-                foreach (var eventGuid in _userDataManager.GetWatchlist(identity.Id))
+
+                var conferences = await _scheduleCache.GetConferencesAsync(cancellationToken).ConfigureAwait(false);
+                var acronyms = conferences
+                    .GroupBy(conference => conference.Id)
+                    .ToDictionary(group => group.Key, group => group.First().Acronym);
+
+                using var gate = new SemaphoreSlim(8);
+                var fetched = await Task.WhenAll(_userDataManager.GetWatchlist(identity.Id).Select(async eventGuid =>
                 {
-                    var item = await _apiClient.GetEventAsync(eventGuid, cancellationToken).ConfigureAwait(false);
-                    if (item is not null)
+                    await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+                    try
                     {
-                        var conference = await _apiClient.GetConferenceAsync(item.ConferenceId.ToString(), cancellationToken).ConfigureAwait(false);
-                        events.Add(new WatchlistPageItem(item.Guid, item.Title, conference?.Acronym));
+                        return await _apiClient.GetEventAsync(eventGuid, cancellationToken).ConfigureAwait(false);
                     }
+                    finally
+                    {
+                        gate.Release();
+                    }
+                })).ConfigureAwait(false);
+
+                var events = new List<WatchlistPageItem>(fetched.Length);
+                foreach (var item in fetched)
+                {
+                    if (item is null)
+                    {
+                        continue;
+                    }
+
+                    acronyms.TryGetValue(item.ConferenceId, out var acronym);
+                    events.Add(new WatchlistPageItem(item.Guid, item.Title, acronym));
                 }
 
                 var queue = await _downloadService.GetUserQueueAsync(identity.Id).ConfigureAwait(false);

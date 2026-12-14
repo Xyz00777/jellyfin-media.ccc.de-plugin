@@ -99,6 +99,17 @@ namespace Jellyfin.Plugin.MediaCccDe.Tests.Unit
             Assert.True(CredentialTransportGuard.AllowsCredentialSubmission(context.Request));
         }
 
+        [Fact]
+        public void A_public_peer_cannot_spoof_a_loopback_host_header()
+        {
+            var context = new DefaultHttpContext();
+            context.Connection.RemoteIpAddress = IPAddress.Parse("203.0.113.10");
+            context.Request.Scheme = Uri.UriSchemeHttp;
+            context.Request.Host = new Microsoft.AspNetCore.Http.HostString("localhost:8096");
+
+            Assert.False(CredentialTransportGuard.AllowsCredentialSubmission(context.Request));
+        }
+
         [Theory]
         [InlineData("jellyfin.lan:8096")]
         [InlineData("media.example.com")]

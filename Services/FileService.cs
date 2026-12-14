@@ -17,7 +17,6 @@ namespace Jellyfin.Plugin.MediaCccDe.Services
         private readonly IStorageGuard _storageGuard;
         private const int BufferSize = 65536;
         private const int FreeSpaceRecheckBytes = 64 * 1024 * 1024;
-        private const int MaxRedirects = 5;
 
         // Deliberately not the "MediaCccApi" client: that one advertises
         // Accept: application/json, and cdn.media.ccc.de answers such a request with a JSON
@@ -104,59 +103,6 @@ namespace Jellyfin.Plugin.MediaCccDe.Services
             return false;
         }
 
-        /// <summary>
-        /// Issues the request and follows CDN redirects itself.
-        /// </summary>
-        /// <remarks>
-        /// cdn.media.ccc.de answers with a 302 to whichever regional mirror is closest, so a
-        /// client that refuses redirects can never reach the bytes. Automatic following is
-        /// off on this handler, which means each hop is re-validated here: an untrusted
-        /// server could otherwise redirect the plugin at a private address.
-        /// </remarks>
-        private static async Task<HttpResponseMessage> SendFollowingRedirectsAsync(
-            HttpClient httpClient,
-            string url,
-            CancellationToken cancellationToken)
-        {
-            var current = url;
-
-            for (var hop = 0; hop <= MaxRedirects; hop++)
-            {
-                await RemoteUrlValidator.ValidatePublicHttpsUrlAsync(current, cancellationToken).ConfigureAwait(false);
-
-                using var request = new HttpRequestMessage(HttpMethod.Get, current);
-                var response = await httpClient
-                    .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
-                    .ConfigureAwait(false);
-
-                if (!IsRedirect(response.StatusCode))
-                {
-                    return response;
-                }
-
-                var location = response.Headers.Location;
-                response.Dispose();
-
-                if (location is null)
-                {
-                    throw new HttpRequestException("Redirect response without a location header.");
-                }
-
-                current = location.IsAbsoluteUri
-                    ? location.AbsoluteUri
-                    : new Uri(new Uri(current), location).AbsoluteUri;
-            }
-
-            throw new HttpRequestException($"Exceeded {MaxRedirects} redirects while downloading {url}.");
-        }
-
-        private static bool IsRedirect(HttpStatusCode statusCode) =>
-            statusCode is HttpStatusCode.MovedPermanently
-                or HttpStatusCode.Found
-                or HttpStatusCode.SeeOther
-                or HttpStatusCode.TemporaryRedirect
-                or HttpStatusCode.PermanentRedirect;
-
         private static void ValidateDestinationPath(string destinationPath)
         {
             if (destinationPath.Contains(".."))
@@ -198,7 +144,6 @@ namespace Jellyfin.Plugin.MediaCccDe.Services
             ValidateUrl(url);
             ValidateDestinationPath(destinationPath);
             cancellationToken.ThrowIfCancellationRequested();
-            await RemoteUrlValidator.ValidatePublicHttpsUrlAsync(url, cancellationToken).ConfigureAwait(false);
 
             var directory = Path.GetDirectoryName(destinationPath);
             if (!string.IsNullOrEmpty(directory))
@@ -213,7 +158,7 @@ namespace Jellyfin.Plugin.MediaCccDe.Services
             try
             {
                 var httpClient = _httpClientFactory.CreateClient(DownloadClientName);
-                var response = await SendFollowingRedirectsAsync(httpClient, url, cancellationToken).ConfigureAwait(false);
+                using var response = await SafeHttpFetcher.SendAsync(httpClient, HttpMethod.Get, url, cancellationToken).ConfigureAwait(false);
                 if (!response.IsSuccessStatusCode)
                 {
                     throw new HttpRequestException($"HTTP request failed with status code {response.StatusCode}");
@@ -303,11 +248,9 @@ namespace Jellyfin.Plugin.MediaCccDe.Services
 
             ValidateUrl(url);
             cancellationToken.ThrowIfCancellationRequested();
-            await RemoteUrlValidator.ValidatePublicHttpsUrlAsync(url, cancellationToken).ConfigureAwait(false);
 
             var httpClient = _httpClientFactory.CreateClient(DownloadClientName);
-            var request = new HttpRequestMessage(HttpMethod.Head, url);
-            var response = await httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
+            using var response = await SafeHttpFetcher.SendAsync(httpClient, HttpMethod.Head, url, cancellationToken).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
             {
                 throw new HttpRequestException($"HTTP request failed with status code {response.StatusCode}");

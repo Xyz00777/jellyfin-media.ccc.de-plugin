@@ -645,6 +645,30 @@ namespace Jellyfin.Plugin.MediaCccDe.Tests.Unit
         }
 
         [Fact]
+        public void SelectBestRecording_tolerates_a_null_language()
+        {
+            var recordings = new List<Recording>
+            {
+                new()
+                {
+                    Language = null!,
+                    MimeType = "video/mp4",
+                    Format = "mp4",
+                    Url = "https://cdn.media.ccc.de/v/talk.mp4",
+                    HighQuality = true
+                }
+            };
+
+            var selected = new RecordingSelector()
+                .SelectBestRecording(recordings, new RecordingPreferences
+                {
+                    PreferredLanguages = new List<string> { "en" }
+                });
+
+            Assert.NotNull(selected);
+        }
+
+        [Fact]
         public void SelectBestRecording_prefers_combined_language_recording()
         {
             // A .strm holds a single URL, so the combined file is the only rendition that

@@ -23,6 +23,8 @@ namespace Jellyfin.Plugin.MediaCccDe.Services
     {
         public string? LogoUrl { get; init; }
 
+        public IReadOnlyList<EventDto> Events { get; init; } = Array.Empty<EventDto>();
+
         public IReadOnlyDictionary<string, ScheduledEvent> BySlug { get; init; } =
             new Dictionary<string, ScheduledEvent>(StringComparer.OrdinalIgnoreCase)!;
 
@@ -48,6 +50,8 @@ namespace Jellyfin.Plugin.MediaCccDe.Services
 
     public interface IConferenceScheduleCache
     {
+        Task<IReadOnlyList<ConferenceDto>> GetConferencesAsync(CancellationToken cancellationToken);
+
         Task<ConferenceSchedule?> GetAsync(string conferenceIdentifier, CancellationToken cancellationToken);
     }
 
@@ -61,12 +65,37 @@ namespace Jellyfin.Plugin.MediaCccDe.Services
         private readonly IMediaCccApiClient _apiClient;
         private readonly ConcurrentDictionary<string, CacheEntry> _cache =
             new(StringComparer.OrdinalIgnoreCase);
+        private readonly SemaphoreSlim _conferencesGate = new(1, 1);
+        private IReadOnlyList<ConferenceDto>? _conferences;
+        private DateTime _conferencesExpiry = DateTime.MinValue;
 
         internal static TimeSpan CacheDuration = TimeSpan.FromHours(6);
+
+        internal static TimeSpan ConferenceListCacheDuration = TimeSpan.FromMinutes(30);
 
         public ConferenceScheduleCache(IMediaCccApiClient apiClient)
         {
             _apiClient = apiClient ?? throw new ArgumentNullException(nameof(apiClient));
+        }
+
+        public async Task<IReadOnlyList<ConferenceDto>> GetConferencesAsync(CancellationToken cancellationToken)
+        {
+            await _conferencesGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                if (_conferences is not null && DateTime.UtcNow < _conferencesExpiry)
+                {
+                    return _conferences;
+                }
+
+                _conferences = await _apiClient.GetConferencesAsync(cancellationToken).ConfigureAwait(false);
+                _conferencesExpiry = DateTime.UtcNow + ConferenceListCacheDuration;
+                return _conferences;
+            }
+            finally
+            {
+                _conferencesGate.Release();
+            }
         }
 
         public async Task<ConferenceSchedule?> GetAsync(string conferenceIdentifier, CancellationToken cancellationToken)
@@ -99,7 +128,13 @@ namespace Jellyfin.Plugin.MediaCccDe.Services
 
             if (events.Count == 0)
             {
-                return new ConferenceSchedule { LogoUrl = conference.LogoUrl, BySlug = bySlug, ByGuid = byGuid };
+                return new ConferenceSchedule
+                {
+                    LogoUrl = conference.LogoUrl,
+                    Events = conference.Events!,
+                    BySlug = bySlug,
+                    ByGuid = byGuid
+                };
             }
 
             var firstDayString = StrmHelper.ResolveConferenceFirstDay(events.Select(e => e.Date)) ?? string.Empty;
@@ -140,6 +175,7 @@ namespace Jellyfin.Plugin.MediaCccDe.Services
             return new ConferenceSchedule
             {
                 LogoUrl = conference.LogoUrl,
+                Events = conference.Events!,
                 BySlug = bySlug,
                 ByGuid = byGuid
             };
