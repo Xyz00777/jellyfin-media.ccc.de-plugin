@@ -10,7 +10,7 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           # The release guard compares the project version against existing tags, and a
           # default shallow checkout fetches none of them. Without the full history the
@@ -26,7 +26,7 @@ jobs:
         run: bash scripts/test-check-version.sh
       - name: Check whitespace and final newlines
         run: sh scripts/check-whitespace.sh
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '10.0.x'
       - run: dotnet restore Jellyfin.Plugin.MediaCccDe.sln

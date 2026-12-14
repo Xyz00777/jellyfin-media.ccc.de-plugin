@@ -287,7 +287,7 @@ namespace Jellyfin.Plugin.MediaCccDe.Tests.Unit
                 x => x.Log(
                     LogLevel.Information,
                     It.IsAny<EventId>(),
-                    It.Is<It.IsAnyType>((v, t) => v.ToString()!.Contains("Starting conference sync")),
+                    It.Is<It.IsAnyType>((v, t) => v!.ToString()!.Contains("Starting conference sync")),
                     It.IsAny<Exception>(),
                     It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
                 Times.AtLeastOnce());
@@ -296,7 +296,7 @@ namespace Jellyfin.Plugin.MediaCccDe.Tests.Unit
                 x => x.Log(
                     LogLevel.Information,
                     It.IsAny<EventId>(),
-                    It.Is<It.IsAnyType>((v, t) => v.ToString()!.Contains("Conference sync completed")),
+                    It.Is<It.IsAnyType>((v, t) => v!.ToString()!.Contains("Conference sync completed")),
                     It.IsAny<Exception>(),
                     It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
                 Times.AtLeastOnce());
@@ -630,7 +630,7 @@ namespace Jellyfin.Plugin.MediaCccDe.Tests.Unit
                 x => x.Log(
                     LogLevel.Information,
                     It.IsAny<EventId>(),
-                    It.Is<It.IsAnyType>((v, t) => v.ToString()!.Contains("6")),
+                    It.Is<It.IsAnyType>((v, t) => v!.ToString()!.Contains("6")),
                     It.IsAny<Exception>(),
                     It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
                 Times.AtLeastOnce(),
@@ -689,8 +689,8 @@ namespace Jellyfin.Plugin.MediaCccDe.Tests.Unit
                 x => x.Log(
                     LogLevel.Warning,
                     It.IsAny<EventId>(),
-                    It.Is<It.IsAnyType>((v, t) => v.ToString()!.Contains("SyncIntervalHours") ||
-                                                    v.ToString()!.Contains("interval")),
+                    It.Is<It.IsAnyType>((v, t) => v!.ToString()!.Contains("SyncIntervalHours") ||
+                                                    v!.ToString()!.Contains("interval")),
                     It.IsAny<Exception>(),
                     It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
                 Times.AtLeastOnce(),
@@ -750,9 +750,9 @@ namespace Jellyfin.Plugin.MediaCccDe.Tests.Unit
                 x => x.Log(
                     LogLevel.Error,
                     It.IsAny<EventId>(),
-                    It.Is<It.IsAnyType>((v, t) => v.ToString()!.Contains("retry") ||
-                                                    v.ToString()!.Contains("backoff") ||
-                                                    v.ToString()!.Contains("attempt")),
+                    It.Is<It.IsAnyType>((v, t) => v!.ToString()!.Contains("retry") ||
+                                                    v!.ToString()!.Contains("backoff") ||
+                                                    v!.ToString()!.Contains("attempt")),
                     It.IsAny<Exception>(),
                     It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
                 Times.AtLeastOnce(),
