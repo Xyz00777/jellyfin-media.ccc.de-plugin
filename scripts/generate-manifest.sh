@@ -36,7 +36,7 @@ done
 
 CHECKSUM=""
 if [[ -f "$ZIP_PATH" ]]; then
-    CHECKSUM="$(sha256sum "$ZIP_PATH" | awk '{print $1}')"
+    CHECKSUM="$(md5sum "$ZIP_PATH" | awk '{print $1}')"
 fi
 
 OUTPUT="${OUTPUT_PATH:-$ROOT_DIR/dist/manifest.json}"
